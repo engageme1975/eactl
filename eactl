@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# eactl bootstrap — fetches the real eactl from your private Chatwoot fork and execs it.
+# Usage:
+#   bash <(wget -qO- https://raw.githubusercontent.com/engageme1975/eactl/main/eactl) --install
+#   bash <(wget -qO- https://raw.githubusercontent.com/engageme1975/eactl/main/eactl) --upgrade
+#
+# Flags (all optional, will prompt if missing):
+#   --repo    <owner/repo>    GitHub repo (e.g. engageme1975/engage-me-chat)
+#   --branch  <branch>        Branch (default: main)
+#   --token   <token>         GitHub PAT for private repo
+#
+# Environment variables (alternative to flags):
+#   EA_REPO, EA_BRANCH, GITHUB_TOKEN
+set -euo pipefail
+
+##############################################################################
+# Parse flags
+##############################################################################
+EA_REPO="${EA_REPO:-}"
+EA_BRANCH="${EA_BRANCH:-main}"
+GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+PASSTHROUGH=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo)    EA_REPO="$2";   shift 2 ;;
+    --branch)  EA_BRANCH="$2"; shift 2 ;;
+    --token)   GITHUB_TOKEN="$2"; shift 2 ;;
+    *)         PASSTHROUGH+=("$1"); shift ;;
+  esac
+done
+
+##############################################################################
+# Prompt for anything missing
+##############################################################################
+if [[ -z "$EA_REPO" ]]; then
+  read -rp "GitHub repo (e.g. engageme1975/engage-me-chat): " EA_REPO
+fi
+if [[ -z "$EA_REPO" ]]; then
+  echo "ERROR: repo is required" >&2; exit 1
+fi
+
+if [[ -z "$GITHUB_TOKEN" && -f /root/.github_token ]]; then
+  GITHUB_TOKEN="$(cat /root/.github_token)"
+fi
+if [[ -z "$GITHUB_TOKEN" ]]; then
+  read -rsp "GitHub token for ${EA_REPO} (leave blank if public): " GITHUB_TOKEN
+  echo
+fi
+
+##############################################################################
+# Fetch real eactl from the repo
+##############################################################################
+REAL_EACTL="https://raw.githubusercontent.com/${EA_REPO}/${EA_BRANCH}/engage/bin/eactl"
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+
+echo "Fetching eactl from ${EA_REPO}@${EA_BRANCH}..."
+
+WGET_ARGS=(-qO "$tmp")
+if [[ -n "$GITHUB_TOKEN" ]]; then
+  WGET_ARGS+=(--header="Authorization: token ${GITHUB_TOKEN}")
+fi
+
+if ! wget "${WGET_ARGS[@]}" "$REAL_EACTL"; then
+  echo "ERROR: failed to fetch eactl from ${REAL_EACTL}" >&2
+  exit 1
+fi
+
+chmod +x "$tmp"
+
+##############################################################################
+# Re-exec with original args, injecting resolved env vars
+##############################################################################
+exec env \
+  EA_REPO="$EA_REPO" \
+  EA_BRANCH="$EA_BRANCH" \
+  GITHUB_TOKEN="$GITHUB_TOKEN" \
+  bash "$tmp" "${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}"
